@@ -1,0 +1,209 @@
+
+import os
+import shutil
+import requests
+import time
+from datetime import datetime
+
+
+downloads = r"C:\Users\User\Downloads\Automationtest"
+backup = os.path.join(downloads, "backup")
+sort = os.path.join(downloads, "sort")
+word = os.path.join(downloads, "word")
+excel = os.path.join(downloads, "excel")
+pdf = os.path.join(downloads, "pdf")
+images = os.path.join(downloads, "images")
+
+# Use a NEW Discord webhook URL.
+# Do not publish your webhook URL publicly.
+WEBHOOKURL = os.getenv("DISCORD_WEBHOOK_URL")
+
+# ==========================================
+# SMART SCHEDULE DATA
+# ==========================================
+
+schedules = [
+    {
+        "title": "Team Meeting",
+        "date": "2026-11-24",
+        "start": "09:00",
+        "end": "10:30"
+    },
+    {
+        "title": "Project Presentation",
+        "date": "2026-11-24",
+        "start": "10:00",
+        "end": "11:00"
+    },
+    {
+        "title": "Client Meeting",
+        "date": "2026-11-24",
+        "start": "13:00",
+        "end": "14:00"
+    }
+]
+
+# Store already notified conflicts
+notified_conflicts = set()
+
+# ==========================================
+# DISCORD NOTIFICATION
+# ==========================================
+
+def send_notification(message):
+
+    if not WEBHOOKURL:
+        print("Discord webhook is not configured.")
+        return
+
+    try:
+        response = requests.post(
+            WEBHOOKURL,
+            json={"content": message},
+            timeout=10
+        )
+
+        response.raise_for_status()
+        print("Discord notification sent!")
+
+    except requests.RequestException as e:
+        print("Notification error:", e)
+
+
+# ==========================================
+# SMART CONFLICT DETECTION
+# ==========================================
+
+def check_schedule_conflicts():
+
+    print("\nChecking schedules...")
+
+    conflicts_found = False
+
+    for i in range(len(schedules)):
+
+        for j in range(i + 1, len(schedules)):
+
+            first = schedules[i]
+            second = schedules[j]
+
+            if first["date"] != second["date"]:
+                continue
+
+            start1 = datetime.strptime(
+                first["start"], "%H:%M"
+            )
+
+            end1 = datetime.strptime(
+                first["end"], "%H:%M"
+            )
+
+            start2 = datetime.strptime(
+                second["start"], "%H:%M"
+            )
+
+            end2 = datetime.strptime(
+                second["end"], "%H:%M"
+            )
+
+            # Detect overlapping schedules
+            if start1 < end2 and start2 < end1:
+
+                conflicts_found = True
+
+                conflict_id = (
+                    first["title"],
+                    second["title"],
+                    first["date"]
+                )
+
+                if conflict_id not in notified_conflicts:
+
+                    message = (
+                        "⚠️ **SMART SCHEDULE CONFLICT DETECTED!**\n\n"
+                        f"📅 Date: {first['date']}\n\n"
+                        f"🔴 Schedule 1: {first['title']}\n"
+                        f"⏰ Time: {first['start']} - {first['end']}\n\n"
+                        f"🔴 Schedule 2: {second['title']}\n"
+                        f"⏰ Time: {second['start']} - {second['end']}\n\n"
+                        "Please review your schedule and adjust "
+                        "one of the conflicting activities."
+                    )
+
+                    print(message)
+                    send_notification(message)
+
+                    notified_conflicts.add(conflict_id)
+
+    if not conflicts_found:
+        print("No schedule conflicts detected.")
+
+# ==========================================
+# AUTOMATED FILE ORGANIZATION
+# ==========================================
+
+def organize_files():
+
+    folders = [backup, sort, word, excel, pdf, images]
+
+    for folder in folders:
+        os.makedirs(folder, exist_ok=True)
+
+    if not os.path.exists(downloads):
+        print("Downloads folder does not exist.")
+        return
+
+    for file in os.listdir(downloads):
+
+        source = os.path.join(downloads, file)
+
+        if not os.path.isfile(source):
+            continue
+
+        extension = os.path.splitext(file)[1].lower()
+
+        destinations = {
+            ".docx": word,
+            ".doc": word,
+            ".xlsx": excel,
+            ".xls": excel,
+            ".pdf": pdf,
+            ".jpg": images,
+            ".jpeg": images,
+            ".png": images
+        }
+
+        destination_folder = destinations.get(extension)
+
+        if destination_folder:
+
+            destination = os.path.join(
+                destination_folder, file
+            )
+
+            if os.path.exists(destination):
+                print(f"Skipped duplicate: {file}")
+                continue
+
+            shutil.move(source, destination)
+
+            print(f"Moved {file} successfully!")
+
+
+# ==========================================
+# MAIN AUTOMATION SYSTEM
+# ==========================================
+
+if __name__ == "__main__":
+
+    print("SMART AUTOMATION SYSTEM STARTED!")
+
+    organize_files()
+
+    while True:
+
+        check_schedule_conflicts()
+
+        print("\nNext schedule check in 60 seconds...")
+
+        time.sleep(60)
