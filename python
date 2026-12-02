@@ -1,209 +1,330 @@
 
 import os
-import shutil
-import requests
-import time
-from datetime import datetime
+import json
+import urllib.request
+import urllib.error
+
+from datetime import datetime, timedelta
+
+# ==================================
+# CONFIGURATION
+# ==================================
+
+FILE_NAME = "file.txt"
+
+# Set your webhook URL as an environment variable.
+WEBHOOK_URL = os.getenv("SCHEDULE_WEBHOOK", "")
+
+UPCOMING_HOURS = 24
+
+DATE_FORMAT = "%Y-%m-%d"
+TIME_FORMAT = "%H:%M"
 
 
-downloads = r"C:\Users\User\Downloads\Automationtest"
-backup = os.path.join(downloads, "backup")
-sort = os.path.join(downloads, "sort")
-word = os.path.join(downloads, "word")
-excel = os.path.join(downloads, "excel")
-pdf = os.path.join(downloads, "pdf")
-images = os.path.join(downloads, "images")
+# ==================================
+# READ SCHEDULE FILE
+# ==================================
 
-# Use a NEW Discord webhook URL.
-# Do not publish your webhook URL publicly.
-WEBHOOKURL = os.getenv("DISCORD_WEBHOOK_URL")
+def load_schedules():
 
-# ==========================================
-# SMART SCHEDULE DATA
-# ==========================================
+    schedules = []
+    errors = []
 
-schedules = [
-    {
-        "title": "Team Meeting",
-        "date": "2026-11-24",
-        "start": "09:00",
-        "end": "10:30"
-    },
-    {
-        "title": "Project Presentation",
-        "date": "2026-11-24",
-        "start": "10:00",
-        "end": "11:00"
-    },
-    {
-        "title": "Client Meeting",
-        "date": "2026-11-24",
-        "start": "13:00",
-        "end": "14:00"
-    }
-]
+    if not os.path.exists(FILE_NAME):
+        print("ERROR: file.txt not found!")
+        return schedules, errors
 
-# Store already notified conflicts
-notified_conflicts = set()
+    with open(FILE_NAME, "r", encoding="utf-8") as file:
 
-# ==========================================
-# DISCORD NOTIFICATION
-# ==========================================
+        for line_number, line in enumerate(file, 1):
 
-def send_notification(message):
+            line = line.strip()
 
-    if not WEBHOOKURL:
-        print("Discord webhook is not configured.")
-        return
+            if not line or line.startswith("#"):
+                continue
 
-    try:
-        response = requests.post(
-            WEBHOOKURL,
-            json={"content": message},
-            timeout=10
-        )
+            parts = [p.strip() for p in line.split("|")]
 
-        response.raise_for_status()
-        print("Discord notification sent!")
+            if len(parts) != 5:
+                errors.append(
+                    f"Line {line_number}: Expected 5 fields."
+                )
+                continue
 
-    except requests.RequestException as e:
-        print("Notification error:", e)
+            date, start, end, activity, status = parts
+
+            if not activity:
+                errors.append(
+                    f"Line {line_number}: Missing activity name."
+                )
+                continue
+
+            if status.lower() not in ("confirmed", "unsure"):
+                errors.append(
+                    f"Line {line_number}: Invalid status."
+                )
+                continue
+
+            try:
+                schedule_date = datetime.strptime(
+                    date, DATE_FORMAT
+                ).date()
+
+                start_time = datetime.strptime(
+                    start, TIME_FORMAT
+                ).time()
+
+                end_time = datetime.strptime(
+                    end, TIME_FORMAT
+                ).time()
+
+                start_dt = datetime.combine(
+                    schedule_date, start_time
+                )
+
+                end_dt = datetime.combine(
+                    schedule_date, end_time
+                )
+
+                if end_dt <= start_dt:
+                    raise ValueError(
+                        "End time must be after start time."
+                    )
+
+                schedules.append({
+                    "date": schedule_date,
+                    "start": start_dt,
+                    "end": end_dt,
+                    "activity": activity,
+                    "status": status.lower()
+                })
+
+            except ValueError as error:
+                errors.append(
+                    f"Line {line_number}: {error}"
+                )
+
+    return schedules, errors
 
 
-# ==========================================
-# SMART CONFLICT DETECTION
-# ==========================================
+# ==================================
+# CONFLICT DETECTION
+# ==================================
 
-def check_schedule_conflicts():
+def detect_conflicts(schedules):
 
-    print("\nChecking schedules...")
+    conflicts = []
 
-    conflicts_found = False
+    for i, first in enumerate(schedules):
 
-    for i in range(len(schedules)):
-
-        for j in range(i + 1, len(schedules)):
-
-            first = schedules[i]
-            second = schedules[j]
+        for second in schedules[i + 1:]:
 
             if first["date"] != second["date"]:
                 continue
 
-            start1 = datetime.strptime(
-                first["start"], "%H:%M"
-            )
+            # Two intervals overlap when each starts
+            # before the other one ends.
 
-            end1 = datetime.strptime(
-                first["end"], "%H:%M"
-            )
+            if (
+                first["start"] < second["end"]
+                and second["start"] < first["end"]
+            ):
 
-            start2 = datetime.strptime(
-                second["start"], "%H:%M"
-            )
+                conflicts.append({
+                    "first": first,
+                    "second": second
+                })
 
-            end2 = datetime.strptime(
-                second["end"], "%H:%M"
-            )
+    return conflicts
 
-            # Detect overlapping schedules
-            if start1 < end2 and start2 < end1:
 
-                conflicts_found = True
+# ==================================
+# UNCERTAIN SCHEDULE DETECTION
+# ==================================
 
-                conflict_id = (
-                    first["title"],
-                    second["title"],
-                    first["date"]
-                )
+def detect_uncertain(schedules):
 
-                if conflict_id not in notified_conflicts:
+    return [
+        schedule
+        for schedule in schedules
+        if schedule["status"] == "unsure"
+    ]
 
-                    message = (
-                        "⚠️ **SMART SCHEDULE CONFLICT DETECTED!**\n\n"
-                        f"📅 Date: {first['date']}\n\n"
-                        f"🔴 Schedule 1: {first['title']}\n"
-                        f"⏰ Time: {first['start']} - {first['end']}\n\n"
-                        f"🔴 Schedule 2: {second['title']}\n"
-                        f"⏰ Time: {second['start']} - {second['end']}\n\n"
-                        "Please review your schedule and adjust "
-                        "one of the conflicting activities."
-                    )
 
-                    print(message)
-                    send_notification(message)
+# ==================================
+# UPCOMING SCHEDULE DETECTION
+# ==================================
 
-                    notified_conflicts.add(conflict_id)
+def detect_upcoming(schedules):
 
-    if not conflicts_found:
-        print("No schedule conflicts detected.")
+    now = datetime.now()
+    limit = now + timedelta(hours=UPCOMING_HOURS)
 
-# ==========================================
-# AUTOMATED FILE ORGANIZATION
-# ==========================================
+    return [
+        schedule
+        for schedule in schedules
+        if now <= schedule["start"] <= limit
+    ]
 
-def organize_files():
 
-    folders = [backup, sort, word, excel, pdf, images]
+# ==================================
+# WEBHOOK NOTIFICATION
+# ==================================
 
-    for folder in folders:
-        os.makedirs(folder, exist_ok=True)
+def send_webhook(message):
 
-    if not os.path.exists(downloads):
-        print("Downloads folder does not exist.")
+    if not WEBHOOK_URL:
+        print("\nWebhook not configured.")
         return
 
-    for file in os.listdir(downloads):
+    payload = {
+        "content": message
+    }
 
-        source = os.path.join(downloads, file)
+    data = json.dumps(payload).encode("utf-8")
 
-        if not os.path.isfile(source):
-            continue
+    request = urllib.request.Request(
+        WEBHOOK_URL,
+        data=data,
+        headers={
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
 
-        extension = os.path.splitext(file)[1].lower()
+    try:
+        with urllib.request.urlopen(
+            request, timeout=10
+        ) as response:
 
-        destinations = {
-            ".docx": word,
-            ".doc": word,
-            ".xlsx": excel,
-            ".xls": excel,
-            ".pdf": pdf,
-            ".jpg": images,
-            ".jpeg": images,
-            ".png": images
-        }
-
-        destination_folder = destinations.get(extension)
-
-        if destination_folder:
-
-            destination = os.path.join(
-                destination_folder, file
+            print(
+                "Webhook sent:",
+                response.status
             )
 
-            if os.path.exists(destination):
-                print(f"Skipped duplicate: {file}")
-                continue
-
-            shutil.move(source, destination)
-
-            print(f"Moved {file} successfully!")
+    except (urllib.error.URLError, TimeoutError) as error:
+        print("Webhook error:", error)
 
 
-# ==========================================
-# MAIN AUTOMATION SYSTEM
-# ==========================================
+# ==================================
+# DISPLAY AND NOTIFY
+# ==================================
+
+def report_results(schedules, conflicts, uncertain, upcoming, errors):
+
+    print("\n" + "=" * 45)
+    print("       SMART SCHEDULE MONITOR")
+    print("=" * 45)
+
+    print("\nTOTAL SCHEDULES:", len(schedules))
+
+    # CONFLICTS
+
+    print("\n[!] SCHEDULE CONFLICTS")
+
+    if conflicts:
+
+        for conflict in conflicts:
+
+            a = conflict["first"]
+            b = conflict["second"]
+
+            message = (
+                "SCHEDULE CONFLICT DETECTED!\n"
+                f"{a['activity']} "
+                f"({a['start']:%H:%M}-{a['end']:%H:%M})\n"
+                f"overlaps with {b['activity']} "
+                f"({b['start']:%H:%M}-{b['end']:%H:%M})\n"
+                f"Date: {a['date']}"
+            )
+
+            print("\n" + message)
+            send_webhook(message)
+
+    else:
+        print("No conflicts found.")
+
+    # UNCERTAIN SCHEDULES
+
+    print("\n[?] UNCERTAIN SCHEDULES")
+
+    if uncertain:
+
+        for schedule in uncertain:
+
+            message = (
+                "UNCERTAIN SCHEDULE!\n"
+                f"Activity: {schedule['activity']}\n"
+                f"Date: {schedule['date']}\n"
+                f"Time: {schedule['start']:%H:%M}"
+                f"-{schedule['end']:%H:%M}\n"
+                "Please confirm this schedule."
+            )
+
+            print(message)
+            send_webhook(message)
+
+    else:
+        print("All schedules are confirmed.")
+
+    # UPCOMING SCHEDULES
+
+    print("\n[UPCOMING] NEXT 24 HOURS")
+
+    if upcoming:
+
+        for schedule in upcoming:
+
+            message = (
+                "UPCOMING SCHEDULE!\n"
+                f"Activity: {schedule['activity']}\n"
+                f"Date: {schedule['date']}\n"
+                f"Starts: {schedule['start']:%H:%M}"
+            )
+
+            print(message)
+            send_webhook(message)
+
+    else:
+        print("No upcoming schedules.")
+
+    # INVALID ENTRIES
+
+    print("\n[ERROR] INVALID ENTRIES")
+
+    if errors:
+        for error in errors:
+            print(error)
+    else:
+        print("No invalid entries.")
+
+    print("\n" + "=" * 45)
+    print("       SCAN COMPLETED")
+    print("=" * 45)
+
+
+# ==================================
+# MAIN PROGRAM
+# ==================================
+
+def main():
+
+    schedules, errors = load_schedules()
+
+    conflicts = detect_conflicts(schedules)
+
+    uncertain = detect_uncertain(schedules)
+
+    upcoming = detect_upcoming(schedules)
+
+    report_results(
+        schedules,
+        conflicts,
+        uncertain,
+        upcoming,
+        errors
+    )
+
 
 if __name__ == "__main__":
-
-    print("SMART AUTOMATION SYSTEM STARTED!")
-
-    organize_files()
-
-    while True:
-
-        check_schedule_conflicts()
-
-        print("\nNext schedule check in 60 seconds...")
-
-        time.sleep(60)
+    main()
