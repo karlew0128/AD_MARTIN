@@ -1,0 +1,308 @@
+
+import React, { useState, useEffect } from "react";
+import "./App.css";
+
+export default function App() {
+  const [deadlines, setDeadlines] = useState(() => {
+    const saved = localStorage.getItem("deadlines");
+    return saved ? JSON.parse(saved) : [
+      {
+        id: 1,
+        title: "Research Paper",
+        subject: "Research",
+        date: "2026-12-08",
+        time: "23:59",
+        unsure: false,
+        completed: false
+      },
+      {
+        id: 2,
+        title: "Programming Project",
+        subject: "Computer Science",
+        date: "2026-12-08",
+        time: "23:59",
+        unsure: true,
+        completed: false
+      },
+      {
+        id: 3,
+        title: "Mathematics Assignment",
+        subject: "Mathematics",
+        date: "2026-12-12",
+        time: "17:00",
+        unsure: false,
+        completed: false
+      }
+    ];
+  });
+
+  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("23:59");
+  const [unsure, setUnsure] = useState(false);
+  const [filter, setFilter] = useState("All");
+
+  useEffect(() => {
+    localStorage.setItem("deadlines", JSON.stringify(deadlines));
+  }, [deadlines]);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const sorted = [...deadlines].sort(
+    (a, b) => new Date(a.date + "T" + a.time) -
+              new Date(b.date + "T" + b.time)
+  );
+
+  // Detect deadlines scheduled at the same time
+  const hasConflict = (item) => deadlines.some(other =>
+    other.id !== item.id &&
+    !other.completed &&
+    !item.completed &&
+    other.date === item.date &&
+    other.time === item.time
+  );
+
+  const addDeadline = (e) => {
+    e.preventDefault();
+    if (!title.trim() || !date) return;
+
+    const newDeadline = {
+      id: Date.now(),
+      title,
+      subject: subject || "General",
+      date,
+      time,
+      unsure,
+      completed: false
+    };
+
+    setDeadlines(prev => [...prev, newDeadline]);
+    setTitle("");
+    setSubject("");
+    setDate("");
+    setTime("23:59");
+    setUnsure(false);
+  };
+
+  const deleteDeadline = (id) => {
+    setDeadlines(prev => prev.filter(d => d.id !== id));
+  };
+
+  const toggleComplete = (id) => {
+    setDeadlines(prev => prev.map(d =>
+      d.id === id ? {...d, completed: !d.completed} : d
+    ));
+  };
+
+  const getStatus = (d) => {
+    if (d.completed) return "Completed";
+    if (d.unsure) return "Uncertain";
+    if (new Date(d.date + "T" + d.time) < new Date())
+      return "Overdue";
+    if (hasConflict(d)) return "Conflict";
+    if (new Date(d.date + "T" + d.time) - new Date()
+        < 3 * 86400000) return "Upcoming";
+    return "Scheduled";
+  };
+
+  const visible = sorted.filter(d => {
+    if (filter === "All") return true;
+    return getStatus(d) === filter;
+  });
+
+  const active = deadlines.filter(d => !d.completed);
+  const conflicts = active.filter(d => hasConflict(d));
+  const uncertain = active.filter(d => d.unsure);
+  const upcoming = active.filter(d => {
+    const diff = new Date(d.date + "T" + d.time) - new Date();
+    return diff >= 0 && diff <= 7 * 86400000;
+  });
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <h2>📅 DueWise</h2>
+        <p className="muted">DEADLINE MANAGER</p>
+        <nav>
+          <a href="#dashboard">🏠 Dashboard</a>
+          <a href="#add">➕ Add Deadline</a>
+          <a href="#deadlines">📋 My Deadlines</a>
+          <a href="#alerts">🔔 Alerts</a>
+        </nav>
+        <div className="side-note">
+          <h3>Stay organized!</h3>
+          <p>Never miss an important deadline again.</p>
+        </div>
+      </aside>
+
+      <main>
+        <header id="dashboard">
+          <div>
+            <p className="muted">YOUR PERSONAL PLANNER</p>
+            <h1>Deadline Dashboard</h1>
+            <p>Keep track of your tasks and stay ahead.</p>
+          </div>
+          <div className="today">
+            📆 {today.toLocaleDateString()}
+          </div>
+        </header>
+
+        <section className="stats">
+          <div className="stat">
+            <span>Total Deadlines</span>
+            <h2>{deadlines.length}</h2>
+          </div>
+          <div className="stat">
+            <span>Upcoming (7 days)</span>
+            <h2>{upcoming.length}</h2>
+          </div>
+          <div className="stat warning">
+            <span>Conflicts Detected</span>
+            <h2>{conflicts.length}</h2>
+          </div>
+          <div className="stat danger">
+            <span>Uncertain Dates</span>
+            <h2>{uncertain.length}</h2>
+          </div>
+        </section>
+
+        <section id="alerts" className="alerts">
+          <h2>🔔 Smart Notifications</h2>
+
+          {conflicts.length > 0 && (
+            <div className="alert red">
+              ⚠️ <b>Schedule conflict!</b> You have {conflicts.length}
+              deadlines sharing a date and time.
+            </div>
+          )}
+
+          {uncertain.length > 0 && (
+            <div className="alert yellow">
+              ❓ <b>Uncertain deadline!</b> Confirm the dates of
+              {uncertain.map(d => " " + d.title).join(", ")}.
+            </div>
+          )}
+
+          {upcoming.length > 0 && (
+            <div className="alert blue">
+              📌 <b>Upcoming deadlines!</b> You have
+              {" " + upcoming.length} deadlines within 7 days.
+            </div>
+          )}
+
+          {conflicts.length === 0 &&
+            uncertain.length === 0 &&
+            upcoming.length === 0 && (
+              <div className="alert green">
+                ✅ You're all caught up!
+              </div>
+            )}
+        </section>
+
+        <section className="content-grid">
+          <div className="panel" id="add">
+            <h2>➕ Add New Deadline</h2>
+            <form onSubmit={addDeadline}>
+              <label>Deadline Title</label>
+              <input
+                placeholder="e.g. Science Project"
+                value={title}
+                onChange={e => setTitle(e.target.value)}
+                required
+              />
+
+              <label>Subject / Category</label>
+              <input
+                placeholder="e.g. Science"
+                value={subject}
+                onChange={e => setSubject(e.target.value)}
+              />
+
+              <label>Due Date</label>
+              <input
+                type="date"
+                value={date}
+                onChange={e => setDate(e.target.value)}
+                min={new Date().toLocaleDateString("en-CA")}
+                required
+              />
+
+              <label>Due Time</label>
+              <input
+                type="time"
+                value={time}
+                onChange={e => setTime(e.target.value)}
+              />
+
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={unsure}
+                  onChange={e => setUnsure(e.target.checked)}
+                />
+                Deadline is not yet confirmed
+              </label>
+
+              <button type="submit">+ Save Deadline</button>
+            </form>
+          </div>
+
+          <div className="panel" id="deadlines">
+            <div className="list-heading">
+              <h2>📋 My Deadlines</h2>
+              <select value={filter}
+                onChange={e => setFilter(e.target.value)}>
+                {["All", "Upcoming", "Conflict", "Uncertain",
+                  "Overdue", "Completed", "Scheduled"].map(f =>
+                  <option key={f}>{f}</option>
+                )}
+              </select>
+            </div>
+
+            {visible.length === 0 && (
+              <p className="muted">No deadlines found.</p>
+            )}
+
+            {visible.map(d => (
+              <div className="deadline" key={d.id}>
+                <div className="deadline-info">
+                  <h3>{d.title}</h3>
+                  <p>{d.subject}</p>
+                  <small>
+                    📅 {d.date} · 🕒 {d.time}
+                  </small>
+                  <div className="tags">
+                    <span className={"tag " +
+                      getStatus(d).toLowerCase()}>
+                      {getStatus(d)}
+                    </span>
+                    {hasConflict(d) &&
+                      <span className="tag conflict">
+                        Time overlap
+                      </span>}
+                  </div>
+                </div>
+                <div className="actions">
+                  <button className="complete"
+                    onClick={() => toggleComplete(d.id)}>
+                    {d.completed ? "Undo" : "✓"}
+                  </button>
+                  <button className="delete"
+                    onClick={() => deleteDeadline(d.id)}>
+                    ✕
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <footer>
+          <p>DueWise © 2026 | Organize Today, Succeed Tomorrow.</p>
+        </footer>
+      </main>
+    </div>
+  );
+}
