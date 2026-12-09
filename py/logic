@@ -1,0 +1,137 @@
+
+import requests
+from datetime import datetime
+
+
+# Paste your Discord webhook URL here.
+WEBHOOK_URL = ""
+
+
+DAY_CODES = {
+    "M": "Monday",
+    "T": "Tuesday",
+    "W": "Wednesday",
+    "TH": "Thursday",
+    "F": "Friday",
+    "SAT": "Saturday",
+    "SUN": "Sunday"
+}
+
+
+def parse_time(text):
+    formats = ("%I:%M %p", "%I:%M%p", "%H:%M")
+
+    for fmt in formats:
+        try:
+            return datetime.strptime(text.strip().upper(), fmt).time()
+        except ValueError:
+            continue
+
+    return None
+
+
+def format_time(value):
+    return value.strftime("%I:%M %p")
+
+
+def parse_days(text):
+    text = text.strip().upper()
+    text = text.replace(" ", "").replace(",", "").replace("/", "")
+
+    if not text:
+        return None
+
+    days = []
+    i = 0
+
+    while i < len(text):
+        if text[i:i + 3] in ("SAT", "SUN"):
+            code = text[i:i + 3]
+            i += 3
+
+        elif text[i:i + 2] == "TH":
+            code = "TH"
+            i += 2
+
+        elif text[i] in ("M", "T", "W", "F"):
+            code = text[i]
+            i += 1
+
+        else:
+            return None
+
+        if code not in days:
+            days.append(code)
+
+    return days
+
+
+def find_conflicts(schedules, new_days, new_start, new_end):
+    conflicts = []
+
+    for item in schedules:
+        same_day = set(item["days"]) & set(new_days)
+
+        if same_day:
+            if new_start < item["end"] and new_end > item["start"]:
+                conflicts.append(item)
+
+    return conflicts
+
+
+def send_discord_notification(
+    title,
+    days,
+    start,
+    end,
+    status,
+    conflicts=None
+):
+    if not WEBHOOK_URL:
+        print("Discord notification skipped: WEBHOOK_URL is empty.")
+        return False
+
+    conflicts = conflicts or []
+
+    if status == "CONFLICT":
+        conflict_details = ""
+
+        for item in conflicts:
+            conflict_details += (
+                f"\n• {item['title']}"
+                f" ({item['day_text']})"
+                f" — {format_time(item['start'])}"
+                f" to {format_time(item['end'])}"
+            )
+
+        report = (
+            "⚠️ **SCHEDULE STATUS: CONFLICT**\n"
+            f"Conflicting class(es):{conflict_details}"
+        )
+
+    else:
+        report = "✅ **SCHEDULE STATUS: CLEAR**\nNo overlapping schedules found."
+
+    message = {
+        "content": (
+            "📚 **NEW CLASS SCHEDULE REPORT**\n\n"
+            f"**Subject:** {title}\n"
+            f"**Days:** {', '.join(days)}\n"
+            f"**Time:** {format_time(start)} - {format_time(end)}\n\n"
+            f"{report}"
+        )
+    }
+
+    try:
+        response = requests.post(
+            WEBHOOK_URL,
+            json=message,
+            timeout=10
+        )
+
+        response.raise_for_status()
+        return True
+
+    except requests.RequestException as error:
+        print("Discord error:", error)
+        return False
