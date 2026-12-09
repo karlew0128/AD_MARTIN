@@ -1,0 +1,614 @@
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+from Schedule_logic import (
+    parse_time,
+    format_time,
+    parse_days,
+    find_conflicts,
+    send_discord_notification
+)
+
+
+
+BG_BLUE = "#E3F1FB"
+WHITE = "#FFFFFF"
+PURPLE = "#B9A7E8"
+DARK_PURPLE = "#5B4A9B"
+RED = "#F5B7B1"
+GREEN = "#C8E6C9"
+
+
+# DATA
+
+schedules = []
+next_id = 1
+
+
+# ADD SCHEDULE
+
+def add_schedule():
+    global next_id
+
+    title = title_entry.get().strip()
+    day_text = day_entry.get().strip()
+
+    days = parse_days(day_text)
+    start = parse_time(start_entry.get())
+    end = parse_time(end_entry.get())
+
+    if not title:
+        messagebox.showwarning(
+            "Missing Title",
+            "Please enter a class title or subject."
+        )
+        return
+
+    if not days:
+        messagebox.showwarning(
+            "Invalid Day",
+            "Enter a valid day combination.\n\n"
+            "Examples: MWF, TTH, MW, SAT, SUN"
+        )
+        return
+
+    if start is None or end is None:
+        messagebox.showwarning(
+            "Invalid Time",
+            "Enter time like 8:00 AM or 14:30."
+        )
+        return
+
+    if end <= start:
+        messagebox.showwarning(
+            "Invalid Time",
+            "End time must be later than start time."
+        )
+        return
+
+    # CHECK CONFLICTS
+
+    conflicts = find_conflicts(
+        schedules,
+        days,
+        start,
+        end
+    )
+
+    status = "CONFLICT" if conflicts else "CLEAR"
+
+    # SAVE SCHEDULE
+
+    new_schedule = {
+        "id": next_id,
+        "title": title,
+        "days": days,
+        "day_text": day_text.upper(),
+        "start": start,
+        "end": end
+    }
+
+    schedules.append(new_schedule)
+    next_id += 1
+
+    refresh_table()
+    clear_fields()
+
+    # SEND DISCORD STATUS REPORT
+
+    discord_sent = send_discord_notification(
+        title,
+        days,
+        start,
+        end,
+        status,
+        conflicts
+    )
+
+    if conflicts:
+        messagebox.showwarning(
+            "Schedule Conflict",
+            f"{title} has an overlapping schedule!\n\n"
+            f"Conflicting class: {conflicts[0]['title']}\n"
+            f"Days: {conflicts[0]['day_text']}\n"
+            f"Time: {format_time(conflicts[0]['start'])} - "
+            f"{format_time(conflicts[0]['end'])}\n\n"
+            "The conflicting schedules are marked RED."
+        )
+    else:
+        messagebox.showinfo(
+            "Success",
+            f"{title} was added successfully!\n\n"
+            "Status: CLEAR"
+        )
+
+    if not discord_sent:
+        print("Discord report was not sent.")
+
+
+# REFRESH TABLE
+
+def refresh_table():
+
+    day_order = {
+        "M": 0,
+        "T": 1,
+        "W": 2,
+        "TH": 3,
+        "F": 4,
+        "SAT": 5,
+        "SUN": 6
+    }
+
+    schedules.sort(
+        key=lambda item: (
+            min(day_order[d] for d in item["days"]),
+            item["start"]
+        )
+    )
+
+    # CLEAR OLD ROWS
+
+    for row in table.get_children():
+        table.delete(row)
+
+    # INSERT UPDATED SCHEDULES
+
+    for item in schedules:
+
+        conflicts = find_conflicts(
+            [
+                s for s in schedules
+                if s["id"] != item["id"]
+            ],
+            item["days"],
+            item["start"],
+            item["end"]
+        )
+
+        if conflicts:
+            status = "CONFLICT"
+            tag = "conflict"
+        else:
+            status = "CLEAR"
+            tag = "clear"
+
+        table.insert(
+            "",
+            tk.END,
+            iid=str(item["id"]),
+            values=(
+                item["title"],
+                item["day_text"],
+                format_time(item["start"]),
+                format_time(item["end"]),
+                status
+            ),
+            tags=(tag,)
+        )
+
+
+# CLEAR FIELDS
+
+def clear_fields():
+
+    title_entry.delete(0, tk.END)
+    day_entry.delete(0, tk.END)
+    start_entry.delete(0, tk.END)
+    end_entry.delete(0, tk.END)
+
+    title_entry.focus()
+
+
+# DELETE SELECTED SCHEDULE
+
+def delete_schedule():
+
+    selected = table.selection()
+
+    if not selected:
+        messagebox.showwarning(
+            "No Selection",
+            "Please select a schedule from the table first."
+        )
+        return
+
+    schedule_id = int(selected[0])
+
+    selected_schedule = next(
+        (
+            item for item in schedules
+            if item["id"] == schedule_id
+        ),
+        None
+    )
+
+    if selected_schedule is None:
+        return
+
+    confirm = messagebox.askyesno(
+        "Confirm Delete",
+        f"Are you sure you want to delete "
+        f"{selected_schedule['title']}?"
+    )
+
+    if confirm:
+
+        schedules.remove(selected_schedule)
+
+        # REFRESH TABLE AND CONFLICT STATUS
+
+        refresh_table()
+
+        messagebox.showinfo(
+            "Deleted",
+            f"{selected_schedule['title']} was deleted successfully!"
+        )
+
+
+# MAIN WINDOW
+
+root = tk.Tk()
+root.title("Smart Conflict Schedule")
+root.geometry("950x750")
+root.configure(bg=BG_BLUE)
+
+
+# STYLE
+
+style = ttk.Style()
+style.theme_use("clam")
+
+style.configure(
+    "Treeview",
+    background=WHITE,
+    fieldbackground=WHITE,
+    rowheight=35,
+    font=("Segoe UI", 10)
+)
+
+style.configure(
+    "Treeview.Heading",
+    background=PURPLE,
+    foreground=WHITE,
+    font=("Segoe UI", 10, "bold")
+)
+
+style.map(
+    "Treeview",
+    background=[("selected", DARK_PURPLE)],
+    foreground=[("selected", WHITE)]
+)
+
+
+# TITLE
+
+tk.Label(
+    root,
+    text="Smart Conflict Schedule",
+    font=("Segoe UI", 22, "bold"),
+    bg=BG_BLUE,
+    fg=DARK_PURPLE
+).pack(pady=(20, 10))
+
+
+# FORM FRAME
+
+form_frame = tk.Frame(
+    root,
+    bg=WHITE,
+    padx=20,
+    pady=20
+)
+
+form_frame.pack(
+    padx=20,
+    pady=10,
+    fill="x"
+)
+
+input_frame = tk.Frame(
+    form_frame,
+    bg=WHITE
+)
+
+input_frame.pack(pady=5)
+
+label_font = ("Segoe UI", 10, "bold")
+
+
+def create_label(text, row):
+
+    tk.Label(
+        input_frame,
+        text=text,
+        bg=WHITE,
+        fg=DARK_PURPLE,
+        font=label_font
+    ).grid(
+        row=row,
+        column=0,
+        sticky="w",
+        pady=10,
+        padx=10
+    )
+
+
+# CLASS TITLE
+
+create_label("Class Title / Subject", 0)
+
+title_entry = tk.Entry(
+    input_frame,
+    width=35,
+    bg=BG_BLUE,
+    font=("Segoe UI", 10)
+)
+
+title_entry.grid(
+    row=0,
+    column=1,
+    pady=10,
+    padx=10
+)
+
+
+# DAY INPUT
+
+create_label("Day (e.g. MWF)", 1)
+
+day_entry = tk.Entry(
+    input_frame,
+    width=35,
+    bg=BG_BLUE,
+    font=("Segoe UI", 10)
+)
+
+day_entry.grid(
+    row=1,
+    column=1,
+    pady=10,
+    padx=10
+)
+
+tk.Label(
+    input_frame,
+    text="Examples: MWF = Mon/Wed/Fri | TTH = Tue/Thu",
+    bg=WHITE,
+    fg=DARK_PURPLE,
+    font=("Segoe UI", 8)
+).grid(
+    row=2,
+    column=1,
+    sticky="w",
+    padx=10
+)
+
+
+# START TIME
+
+create_label("Start Time (e.g. 8:00 AM)", 3)
+
+start_entry = tk.Entry(
+    input_frame,
+    width=35,
+    bg=BG_BLUE,
+    font=("Segoe UI", 10)
+)
+
+start_entry.grid(
+    row=3,
+    column=1,
+    pady=10,
+    padx=10
+)
+
+
+# END TIME
+
+create_label("End Time (e.g. 9:00 AM)", 4)
+
+end_entry = tk.Entry(
+    input_frame,
+    width=35,
+    bg=BG_BLUE,
+    font=("Segoe UI", 10)
+)
+
+end_entry.grid(
+    row=4,
+    column=1,
+    pady=10,
+    padx=10
+)
+
+
+# FORM BUTTONS
+
+button_frame = tk.Frame(
+    input_frame,
+    bg=WHITE
+)
+
+button_frame.grid(
+    row=5,
+    column=0,
+    columnspan=2,
+    pady=20
+)
+
+tk.Button(
+    button_frame,
+    text="Add Schedule",
+    command=add_schedule,
+    bg=PURPLE,
+    fg=WHITE,
+    font=label_font,
+    width=16,
+    relief="flat",
+    pady=7,
+    cursor="hand2"
+).grid(row=0, column=0, padx=8)
+
+tk.Button(
+    button_frame,
+    text="Clear Fields",
+    command=clear_fields,
+    bg=BG_BLUE,
+    fg=DARK_PURPLE,
+    font=label_font,
+    width=16,
+    relief="flat",
+    pady=7,
+    cursor="hand2"
+).grid(row=0, column=1, padx=8)
+
+
+# SCHEDULE TABLE FRAME
+
+table_frame = tk.Frame(
+    root,
+    bg=WHITE,
+    padx=15,
+    pady=15
+)
+
+table_frame.pack(
+    padx=20,
+    pady=10,
+    fill="both",
+    expand=True
+)
+
+
+# TABLE TITLE
+
+tk.Label(
+    table_frame,
+    text="MY CLASS SCHEDULES",
+    font=("Segoe UI", 14, "bold"),
+    bg=WHITE,
+    fg=DARK_PURPLE
+).pack(pady=(5, 12))
+
+
+# TABLE COLUMNS
+
+columns = (
+    "Title",
+    "Day",
+    "Start Time",
+    "End Time",
+    "Status"
+)
+
+table = ttk.Treeview(
+    table_frame,
+    columns=columns,
+    show="headings",
+    height=8,
+    selectmode="browse"
+)
+
+for col in columns:
+
+    table.heading(col, text=col)
+
+    table.column(
+        col,
+        anchor="center",
+        width=150
+    )
+
+table.column("Title", width=250)
+
+
+# CONFLICT COLORS
+
+table.tag_configure(
+    "conflict",
+    background=RED,
+    foreground="#8B0000"
+)
+
+table.tag_configure(
+    "clear",
+    background=GREEN,
+    foreground="#1B5E20"
+)
+
+
+# TABLE SCROLLBAR
+
+scrollbar = ttk.Scrollbar(
+    table_frame,
+    orient="vertical",
+    command=table.yview
+)
+
+table.configure(
+    yscrollcommand=scrollbar.set
+)
+
+table.pack(
+    side="left",
+    fill="both",
+    expand=True
+)
+
+scrollbar.pack(
+    side="right",
+    fill="y"
+)
+
+
+# DELETE BUTTON
+
+tk.Button(
+    root,
+    text="Delete Selected Schedule",
+    command=delete_schedule,
+    bg=DARK_PURPLE,
+    fg=WHITE,
+    font=label_font,
+    relief="flat",
+    padx=20,
+    pady=9,
+    cursor="hand2"
+).pack(pady=8)
+
+
+# COLOR LEGEND
+
+legend_frame = tk.Frame(
+    root,
+    bg=BG_BLUE
+)
+
+legend_frame.pack(pady=5)
+
+tk.Label(
+    legend_frame,
+    text="RED = Schedule Conflict",
+    bg=RED,
+    fg="#8B0000",
+    font=("Segoe UI", 9, "bold"),
+    padx=10,
+    pady=5
+).pack(side="left", padx=5)
+
+tk.Label(
+    legend_frame,
+    text="GREEN = No Conflict",
+    bg=GREEN,
+    fg="#1B5E20",
+    font=("Segoe UI", 9, "bold"),
+    padx=10,
+    pady=5
+).pack(side="left", padx=5)
+
+
+# RUN APPLICATION
+
+root.mainloop()
